@@ -591,7 +591,7 @@ Do you want the Wizard to warn you about these types of path rules in the future
     <value>..\Resources\policyTemplates\Empty_Supplemental.xml;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
   </data>
   <data name="CertificateParsing_Error" xml:space="preserve">
-    <value>This certificate file could not be read by the Wizard. Please try another certificate file with a valid certificate extension (cer, crt, pem, pfx).</value>
+    <value>The Wizard could not read this certificate or does not support its signature algorithm. Select a readable .cer, .crt, .pem, or passwordless .pfx file. RSA-PSS signatures are not supported for certificate rules.</value>
   </data>
   <data name="AppIdTaggingTemplate" xml:space="preserve">
     <value>AppIdTagging.xml</value>

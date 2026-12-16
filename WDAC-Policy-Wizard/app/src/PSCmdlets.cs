@@ -21,37 +21,6 @@ namespace WDAC_Wizard
         const string PS_SCAN_FILENAME = "CreateScannedPolicy.ps1";
 
         /// <summary>
-        /// Runs a ConfigCI command in a fresh runspace. Modules that ship their own
-        /// CodeIntegrity assembly run in a separate Windows PowerShell 5.1 process.
-        /// </summary>
-        /// <param name="command">PowerShell script to run after importing ConfigCI.</param>
-        /// <param name="moduleDirectory">Directory containing ConfigCI.psd1, or null to use the inbox module.</param>
-        internal static void InvokeConfigCI(string command, string moduleDirectory = null)
-        {
-            // Newer inbox modules load a .NET Framework build of the Wizard's .NET 8
-            // CodeIntegrity assembly. Even matching versions collide in the same process.
-            moduleDirectory ??= Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\Modules\ConfigCI");
-            using var process = File.Exists(Path.Combine(moduleDirectory, "Microsoft.Security.CodeIntegrity.dll"))
-                ? new PowerShellProcessInstance(new Version(5, 1), null, null, false)
-                : null;
-            using Runspace runspace = process == null
-                ? RunspaceFactory.CreateRunspace()
-                : RunspaceFactory.CreateOutOfProcessRunspace(null, process);
-            runspace.Open();
-            using Pipeline pipeline = runspace.CreatePipeline();
-            var import = new Command("Import-Module");
-            import.Parameters.Add("Name", Path.Combine(moduleDirectory, "ConfigCI.psd1"));
-            import.Parameters.Add("ErrorAction", "Stop");
-            if (process == null)
-            {
-                import.Parameters.Add("SkipEditionCheck");
-            }
-            pipeline.Commands.Add(import);
-            pipeline.Commands.AddScript(command);
-            pipeline.Invoke();
-        }
-
-        /// <summary>
         /// Creates a WDAC policy for a signer rule to be used in signer rules
         /// </summary>
         /// <param name="customRule"></param>
@@ -249,59 +218,6 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Runs Add-SignerRule against a temporary policy and remaps the generated IDs
-        /// so the signer can be merged into the destination policy.
-        /// </summary>
-        /// <param name="customRule">Certificate, signing scenarios, and allow or deny action.</param>
-        /// <param name="policyPath">Path to the temporary XML policy that ConfigCI modifies.</param>
-        /// <returns>The policy containing the remapped signer rules.</returns>
-        internal static SiPolicy AddSignerRuleFromPS(PolicyCustomRules customRule, string policyPath)
-        {
-            string addSignerCmd = $"Add-SignerRule -CertificatePath \"{customRule.ReferenceFile}\" -FilePath \"{policyPath}\"";
-
-            // Add -User if user mode
-            if (customRule.SigningScenarioCheckStates.umciEnabled)
-            {
-                addSignerCmd += " -User";
-            }
-
-            // Add -Kernel if kernel mode
-            if (customRule.SigningScenarioCheckStates.kmciEnabled)
-            {
-                addSignerCmd += " -Kernel";
-            }
-
-            // Append -Deny for deny rules
-            if (customRule.Permission == PolicyCustomRules.RulePermission.Deny)
-            {
-                addSignerCmd += " -Deny";
-            }
-
-            Logger.Log.AddInfoMsg($"Running the following PS command: {addSignerCmd}");
-
-            try
-            {
-                InvokeConfigCI(addSignerCmd);
-            }
-            catch (Exception e)
-            {
-                Logger.Log.AddErrorMsg($"Exception encountered in AddSignerRuleFromPS(): {e}");
-            }
-
-            // De-serialize the dummy policy to get the signer objects
-            SiPolicy siPolicy = Helper.DeserializeXMLtoPolicy(policyPath);
-
-            // Remove all the default policy rules
-            // Do not set to null which causes invalid file at compilation time - Issue #218
-            if (siPolicy != null)
-            {
-                siPolicy.Rules = new RuleType[1];
-            }
-
-            return PolicyHelper.RemapIDs(siPolicy, customRule.Type);
-        }
-
-        /// <summary>
         /// Imports the scan script's signing certificate into the current user's
         /// Trusted Publishers store to avoid publisher prompts during scripted operations.
         /// </summary>
@@ -310,7 +226,6 @@ namespace WDAC_Wizard
         {
             try
             {
-                // Certificate commands don't need the ConfigCI import used by policy pipelines.
                 using Runspace runspace = RunspaceFactory.CreateRunspace();
                 runspace.Open();
                 using Pipeline pipeline = runspace.CreatePipeline();

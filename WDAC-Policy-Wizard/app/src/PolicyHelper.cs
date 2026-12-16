@@ -1,9 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Formats.Asn1;
+using System.IO;
+using System.Linq;
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using System.Runtime.InteropServices.Marshalling;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using Windows.Networking.NetworkOperators;
 
@@ -906,12 +911,113 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Adds an Allow Signer or Deny Signer to the siPolicy signing scenario
+        /// Hashes the original DER encoding of TBSCertificate, including its tag and length.
+        /// A certificate thumbprint would also cover the signature and cannot identify a TBS rule.
         /// </summary>
-        /// <param name="signers"></param>
-        /// <param name="siPolicy"></param>
-        /// <param name="action"></param>
-        /// <returns></returns>
+        /// <param name="certificate">Certificate selected for the rule, not its issuer.</param>
+        /// <returns>The TBS digest using the certificate's signature hash algorithm.</returns>
+        /// <exception cref="NotSupportedException">The signature OID has no supported TBS hash mapping.</exception>
+        private static byte[] GetCertificateTbsHash(X509Certificate2 certificate)
+        {
+            var reader = new AsnReader(certificate.RawDataMemory, AsnEncodingRules.DER);
+            var tbs = reader.ReadSequence().ReadEncodedValue().Span;
+            // Legacy hashes identify existing certificates; they are not used to sign data.
+            return certificate.SignatureAlgorithm.Value switch
+            {
+                "1.2.840.113549.1.1.4" => MD5.HashData(tbs),
+                "1.2.840.113549.1.1.5" or "1.3.14.3.2.29" or "1.2.840.10045.4.1" or "1.2.840.10040.4.3" => SHA1.HashData(tbs),
+                "1.2.840.113549.1.1.11" or "1.2.840.10045.4.3.2" or "2.16.840.1.101.3.4.3.2" => SHA256.HashData(tbs),
+                "1.2.840.113549.1.1.12" or "1.2.840.10045.4.3.3" => SHA384.HashData(tbs),
+                "1.2.840.113549.1.1.13" or "1.2.840.10045.4.3.4" => SHA512.HashData(tbs),
+                _ => throw new NotSupportedException($"Unsupported certificate signature algorithm: {certificate.SignatureAlgorithm.Value}.")
+            };
+        }
+
+        /// <summary>
+        /// Reads the public certificate fields used by both the rule editor and the policy builder.
+        /// Opening a PFX must not persist its private key in the user's key store.
+        /// </summary>
+        /// <param name="path">Certificate file selected for the rule.</param>
+        /// <returns>The common name (or full subject if absent) and the certificate's TBS hash.</returns>
+        /// <exception cref="InvalidDataException">The file cannot be read or its signature algorithm is unsupported.</exception>
+        internal static (string Name, byte[] TbsHash) ReadCertificateRule(string path)
+        {
+            try
+            {
+                using var certificate = new X509Certificate2(path, (string)null, X509KeyStorageFlags.EphemeralKeySet);
+                var commonName = certificate.SubjectName.EnumerateRelativeDistinguishedNames()
+                    .FirstOrDefault(rdn => !rdn.HasMultipleElements && rdn.GetSingleElementType().Value == "2.5.4.3");
+                return (commonName?.GetSingleElementValue() ?? certificate.Subject, GetCertificateTbsHash(certificate));
+            }
+            catch (Exception ex) when (ex is CryptographicException or AsnContentException or NotSupportedException
+                or IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                throw new InvalidDataException($"Cannot create a signer rule from '{path}': {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>
+        /// Creates a TBS signer with a fresh ID that does not collide with existing policy signers.
+        /// </summary>
+        /// <param name="policy">Destination policy whose signer IDs are already in use.</param>
+        /// <param name="name">Certificate common name or full subject for display.</param>
+        /// <param name="tbsHash">Digest shared by both scenarios for the same certificate.</param>
+        private static Signer CreateCertificateSigner(SiPolicy policy, string name, byte[] tbsHash)
+        {
+            string id;
+            do
+            {
+                id = $"ID_SIGNER_S_{cSigners++}";
+            }
+            while (Array.Exists(policy.Signers, signer => signer.ID == id));
+
+            return new Signer
+            {
+                ID = id,
+                Name = name,
+                CertRoot = new CertRoot { Type = CertEnumType.TBS, Value = tbsHash }
+            };
+        }
+
+        /// <summary>
+        /// Adds a separate allow or deny signer for each selected scenario. Only the
+        /// user-mode signer is referenced by CiSigners, even when both modes are selected.
+        /// </summary>
+        /// <param name="customRule">Certificate file, permission and signing scenarios selected in the Wizard.</param>
+        /// <param name="siPolicy">In-memory policy accumulating the generated rules.</param>
+        /// <returns>The updated policy, unchanged if no scenario was selected.</returns>
+        internal static SiPolicy AddCertificateRule(PolicyCustomRules customRule, SiPolicy siPolicy)
+        {
+            var scenarios = customRule.SigningScenarioCheckStates;
+            if (!scenarios.umciEnabled && !scenarios.kmciEnabled)
+            {
+                return siPolicy;
+            }
+
+            var (name, tbsHash) = ReadCertificateRule(customRule.ReferenceFile);
+            siPolicy.Signers ??= Array.Empty<Signer>();
+            if (scenarios.umciEnabled)
+            {
+                siPolicy.CiSigners ??= Array.Empty<CiSigner>();
+                AddSiPolicySigner(new[] { CreateCertificateSigner(siPolicy, name, tbsHash) }, siPolicy,
+                    customRule.Permission, new PolicyCustomRules.SigningScenarioStates { umciEnabled = true });
+            }
+            if (scenarios.kmciEnabled)
+            {
+                AddSiPolicySigner(new[] { CreateCertificateSigner(siPolicy, name, tbsHash) }, siPolicy,
+                    customRule.Permission, new PolicyCustomRules.SigningScenarioStates { kmciEnabled = true });
+            }
+            return siPolicy;
+        }
+
+        /// <summary>
+        /// Adds signers to the policy and links them to each selected signing scenario.
+        /// </summary>
+        /// <param name="signers">Signer definitions with unique IDs.</param>
+        /// <param name="siPolicy">Destination policy with initialized signing scenarios.</param>
+        /// <param name="action">Determines whether to add allowed or denied signer references.</param>
+        /// <param name="scenarioStates">User-mode and kernel-mode selections for these signers.</param>
+        /// <returns>The updated policy.</returns>
         internal static SiPolicy AddSiPolicySigner(Signer[] signers, SiPolicy siPolicy, PolicyCustomRules.RulePermission action,
             PolicyCustomRules.SigningScenarioStates scenarioStates)
         {
@@ -1514,12 +1620,6 @@ namespace WDAC_Wizard
                 siPolicy = FormatFileRuleIDs(siPolicy);
             }
 
-            if(ruleType == PolicyCustomRules.RuleType.Certificate)
-            {
-                // Remap the Signer Rule IDs (Signer, CiSigners)
-                siPolicy = FormatSignerRuleIDs(siPolicy);
-            }
-          
             return siPolicy;
         }
 
