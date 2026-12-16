@@ -934,11 +934,11 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Performs verification on the certificate file to determine whether this is a valid
-        /// certificate file
+        /// Checks that the selected file can supply a certificate signer for the policy.
+        /// This does not verify certificate trust or expiration.
         /// </summary>
-        /// <param name="filePath"></param>
-        /// <returns>True if a valid certificate. False, otherwise</returns>
+        /// <param name="filePath">Certificate file selected in the rule editor.</param>
+        /// <returns>True if the file format and certificate signature algorithm are supported.</returns>
         internal static bool IsValidCertificateFile(string filePath)
         {
             // Check if the file exists
@@ -953,14 +953,12 @@ namespace WDAC_Wizard
                 return false; 
             }
 
-            // Try to load the file as a certificate. If the load is successful, the certificate is valid, return true
-            // Otherwise, return false
             try
             {
-                X509Certificate2 cert = new X509Certificate2(filePath);
+                PolicyHelper.ReadCertificateRule(filePath);
                 return true;
             }
-            catch (Exception)
+            catch (InvalidDataException)
             {
                 return false;
             }

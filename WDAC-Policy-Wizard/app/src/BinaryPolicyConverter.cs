@@ -7,11 +7,51 @@ using System.IO;
 namespace WDAC_Wizard
 {
     /// <summary>
-    /// Converts binary App Control policy files (.cip/.p7b) to XML
+    /// Converts between binary App Control policy files (.cip/.p7b) and XML
     /// using the Microsoft.Security.CodeIntegrity NuGet package.
     /// </summary>
     internal static class BinaryPolicyConverter
     {
+        /// <summary>
+        /// Compiles an XML policy beside its source as SiPolicy.p7b for legacy policies
+        /// or as a .cip file named after the policy ID for multi-policy deployments.
+        /// </summary>
+        /// <param name="xmlPath">Path to the App Control policy XML file.</param>
+        /// <returns>The binary file path, or an empty string if compilation or writing fails.</returns>
+        internal static string CompilePolicyBinary(string xmlPath)
+        {
+            try
+            {
+                var policy = Helper.DeserializeXMLtoPolicy(xmlPath);
+                if (policy == null)
+                {
+                    return string.Empty;
+                }
+
+                if (policy.BasePolicyID != null && !Guid.TryParseExact(policy.PolicyID, "B", out _))
+                {
+                    throw new InvalidDataException("A multi-policy file requires a valid PolicyID.");
+                }
+
+                string fileName = policy.BasePolicyID == null ? "SiPolicy.p7b" : $"{policy.PolicyID}.cip";
+                string output = Path.Combine(Path.GetDirectoryName(xmlPath), fileName);
+                Logger.Log.AddInfoMsg($"Compiling policy: {xmlPath} to {output}");
+
+                // Compile before opening the destination so a rejected policy cannot truncate it.
+                using var input = File.OpenRead(xmlPath);
+                using var binary = new MemoryStream();
+                Microsoft.Security.CodeIntegrity.Policy.ConvertFromCodeIntegrityPolicy(input, binary);
+                using var destination = File.Create(output);
+                binary.WriteTo(destination);
+                return output;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.AddErrorMsg("BinaryPolicyConverter: Compilation failed", ex);
+                return string.Empty;
+            }
+        }
+
         /// <summary>
         /// Converts a binary policy file (.cip/.p7b) to XML using ParseToSiPolicy,
         /// then serializes the resulting SiPolicy object to an XML file on disk.

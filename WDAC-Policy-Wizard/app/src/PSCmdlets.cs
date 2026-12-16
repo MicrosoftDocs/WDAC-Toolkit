@@ -1,8 +1,6 @@
 ﻿using System;
 using System.IO;
 using System.Management.Automation;
-using System.Collections.Generic; 
-using System.Collections.ObjectModel;
 using System.Management.Automation.Runspaces;
 using System.Diagnostics;
 using System.Security.Policy;
@@ -21,23 +19,6 @@ namespace WDAC_Wizard
 
         // Name of PS Script to generate signer policy (workaround for New-CIPolicy -ScanPath bug)
         const string PS_SCAN_FILENAME = "CreateScannedPolicy.ps1";
-
-        // Internal static instance of Runspace for PS pipelines
-        internal static Runspace _Runspace {  get; set; }
-
-        /// <summary>
-        /// Creates Runspace and Pipeline while importing the ConfigCI module
-        /// </summary>
-        /// <returns></returns>
-        internal static Pipeline CreatePipeline()
-        {
-            _Runspace =  RunspaceFactory.CreateRunspace();
-            _Runspace.Open();
-            Pipeline pipeline = _Runspace.CreatePipeline();
-            pipeline.Commands.AddScript("Import-Module -SkipEditionCheck 'ConfigCI'");
-
-            return pipeline;
-        }
 
         /// <summary>
         /// Creates a WDAC policy for a signer rule to be used in signer rules
@@ -237,276 +218,37 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Runs the Add-SignerRule to generate Publisher rules from certificate files and 
-        /// serializes the policy file into an SiPolicy object
+        /// Imports the scan script's signing certificate into the current user's
+        /// Trusted Publishers store to avoid publisher prompts during scripted operations.
         /// </summary>
-        /// <param name="customRule"></param>
-        /// <param name="policyPath"></param>
-        /// <returns></returns>
-        internal static SiPolicy AddSignerRuleFromPS(PolicyCustomRules customRule, string policyPath)
-        {
-            // Create runspace, pipeline and runscript
-            Pipeline pipeline = CreatePipeline();
-
-            string addSignerCmd = $"Add-SignerRule -CertificatePath \"{customRule.ReferenceFile}\" -FilePath \"{policyPath}\"";
-
-            // Add -User if user mode
-            if (customRule.SigningScenarioCheckStates.umciEnabled)
-            {
-                addSignerCmd += " -User";
-            }
-
-            // Add -Kernel if kernel mode
-            if (customRule.SigningScenarioCheckStates.kmciEnabled)
-            {
-                addSignerCmd += " -Kernel";
-            }
-
-            // Append -Deny for deny rules
-            if (customRule.Permission == PolicyCustomRules.RulePermission.Deny)
-            {
-                addSignerCmd += " -Deny";
-            }
-
-            pipeline.Commands.AddScript(addSignerCmd);
-            Logger.Log.AddInfoMsg($"Running the following PS7 command: {addSignerCmd}");
-
-            try
-            {
-                Collection<PSObject> results = pipeline.Invoke();
-            }
-            catch (Exception e)
-            {
-                Logger.Log.AddErrorMsg($"Exception encountered in AddSignerRuleFromPS(): {e}");
-            }
-
-            _Runspace.Dispose();
-
-            // De-serialize the dummy policy to get the signer objects
-            SiPolicy siPolicy = Helper.DeserializeXMLtoPolicy(policyPath);
-
-            // Remove all the default policy rules
-            // Do not set to null which causes invalid file at compilation time - Issue #218
-            if (siPolicy != null)
-            {
-                siPolicy.Rules = new RuleType[1];
-            }
-
-            return PolicyHelper.RemapIDs(siPolicy, customRule.Type);
-        }
-
-        /// <summary>
-        /// Runs the PS Set-CIPolicyIdInfo -Reset command to force the policy into multiple policy format
-        /// </summary>
-        /// <param name="path"></param>
-        internal static void ResetGuidPS(string path)
-        {
-            // Create runspace, pipeline and runscript
-            Pipeline pipeline = CreatePipeline();
-
-            string resetCmd = String.Format("Set-CIPolicyIdInfo -ResetPolicyID \"{0}\"", path);
-
-            pipeline.Commands.AddScript(resetCmd);
-            Logger.Log.AddInfoMsg(String.Format("Running the following commands: {0}", resetCmd));
-
-            try
-            {
-                Collection<PSObject> results = pipeline.Invoke();
-            }
-            catch (Exception e)
-            {
-                Logger.Log.AddErrorMsg(String.Format("Exception encountered in ResetGuidPs(): {0}", e));
-            }
-
-            _Runspace.Dispose();
-        }
-
-        /// <summary>
-        /// Method to convert the xml policy file into a binary CI policy file
-        /// </summary>
-        internal static string CompilePolicyBinary(string xmlPath)
-        {
-            // Operations: Converts the xml schema into a binary policy
-            Logger.Log.AddInfoMsg("-- Converting to Binary --");
-
-            // Create runspace, pipeline and runscript
-            Pipeline pipeline = CreatePipeline();
-
-            // If multi-policy format, use the {PolicyGUID}.cip format as defined in https://docs.microsoft.com/windows/security/threat-protection/windows-defender-application-control/deploy-multiple-windows-defender-application-control-policies#deploying-multiple-policies-locally
-            string binaryFileName = string.Empty;
-            string binPath = string.Empty; 
-            SiPolicy finalSiPolicy = Helper.DeserializeXMLtoPolicy(xmlPath);
-
-            if (finalSiPolicy != null)
-            {
-                // Multi-policy format policies always have a base policy ID. 
-                if (finalSiPolicy.BasePolicyID != null)
-                {
-                    binaryFileName = $"{finalSiPolicy.PolicyID}.cip";
-                }
-                else
-                {
-                    // Legacy policies do not. Set bin name to SiPolicy.p7b
-                    binaryFileName = "SiPolicy.p7b";
-                }
-
-                binPath = Path.Combine(Path.GetDirectoryName(xmlPath), binaryFileName);
-                string binConvertCmd = String.Format("ConvertFrom-CIPolicy -XmlFilePath \"{0}\" -BinaryFilePath \"{1}\"",
-                                                     xmlPath, binPath);
-
-                pipeline.Commands.AddScript(binConvertCmd);
-                Logger.Log.AddInfoMsg("Running the following commands: " + binConvertCmd);
-            }
-
-            try
-            {
-                Collection<PSObject> results = pipeline.Invoke();
-            }
-            catch (Exception exp)
-            {
-                Logger.Log.AddErrorMsg(String.Format("Exception encountered in ConvertPolicyToBinary(): {0}", exp));
-            }
-
-            _Runspace.Dispose();
-
-            return binPath;
-        }
-
-        /// <summary>
-        /// Runs the Merge-CIPolicy command given a list of input file paths and output file path
-        /// </summary>
-        /// <param name="policyPaths">List of input policy paths to merge into destPath</param>
-        /// <param name="destPath">The final destination output path. OutputSchema.xml</param>
-        internal static void MergePolicies(List<string> policyPaths, string destPath)
-        {
-            // Create runspace, pipeline and runscript
-            Pipeline pipeline = CreatePipeline();
-
-            string mergeScript = "Merge-CIPolicy -PolicyPaths ";
-
-            // Logging
-            foreach (var policyPath in policyPaths)
-            {
-                mergeScript += String.Format("\"{0}\",", policyPath);
-            }
-
-            // Remove last comma and add outputFilePath
-            mergeScript = mergeScript.Remove(mergeScript.Length - 1);
-            mergeScript += String.Format(" -OutputFilePath \"{0}\"", destPath);
-
-            Logger.Log.AddInfoMsg("Running the following Merge Commands: ");
-            Logger.Log.AddInfoMsg(mergeScript);
-
-            pipeline.Commands.AddScript(mergeScript);
-            pipeline.Commands.Add("Out-String");
-
-            try
-            {
-                Collection<PSObject> results = pipeline.Invoke();
-                // Make copy of the finished schema file
-            }
-            catch (Exception e)
-            {
-                Logger.Log.AddErrorMsg(String.Format("Exception encountered in MergeTemplatesPolicy(): {0}", e));
-            }
-            _Runspace.Dispose();
-        }
-
-        /// <summary>
-        /// Runs the Merge-CIPolicy command for all the policies generated per custom rule
-        /// </summary>
-        /// <param name="customRulesPathList">List of custom policy paths to merge</param>
-        /// <param name="nCustomRules">Number of custom rules generated</param>
-        /// <param name="outputFilePath">Final output policy path</param>
-        /// <param name="pathCustomValuePolicy">Policy containing the list of custom rules e.g. custom path, custom PFN</param>
-        internal static void MergeCustomPolicies(List<string> customRulesPathList, int nCustomRules, string outputFilePath, string pathCustomValuePolicy)
-        {
-            string mergeScript = String.Empty;
-
-            // Create runspace, pipeline and runscript
-            Pipeline pipeline = CreatePipeline();
-
-            if (customRulesPathList.Count > 0 || nCustomRules > 0)
-            {
-                // Add all the merge paths
-                // First policy in the merge list of policies will determeine the output policy format
-                // Since we set the format in ProcessCustomRules(), the customRulesPathList will be the correct format
-                mergeScript = "Merge-CIPolicy -PolicyPaths ";
-                foreach (string path in customRulesPathList)
-                {
-                    // If the xml was successfully generated in the previous step
-                    if (File.Exists(path))
-                    {
-                        mergeScript += String.Format("\"{0}\",", path);
-                    }
-                    else
-                    {
-                        Logger.Log.AddErrorMsg("Wizard could not find " + path + ". Skipping merge step in MergeCustomRulesPolicy()");
-                    }
-                }
-
-                // If there are custom value rules, merge in siPolicy from /Temp/Custom
-                if (nCustomRules > 0 && File.Exists(pathCustomValuePolicy))
-                {
-                    mergeScript += String.Format("\"{0}\",", pathCustomValuePolicy);
-                }
-
-                // Remove last comma and add outputFilePath
-                mergeScript = mergeScript.Remove(mergeScript.Length - 1);
-                mergeScript += String.Format(" -OutputFilePath \"{0}\"", outputFilePath);
-
-                pipeline.Commands.AddScript(mergeScript);
-                pipeline.Commands.Add("Out-String");
-
-                Logger.Log.AddInfoMsg(String.Format("Running the following commands: {0}", mergeScript));
-
-                try
-                {
-                    Collection<PSObject> results = pipeline.Invoke();
-                }
-                catch (Exception e)
-                {
-                    Logger.Log.AddErrorMsg(String.Format("Exception encountered in MergeCustomRulesPolicy(): {0}", e));
-                }
-            }
-            _Runspace.Dispose();
-
-        }
-
-        /// <summary>
-        /// Tries to add the ps1 script signer to the Trusted Publisher store
-        /// so folder scanning and signer rule creation via the script will not hang
-        /// </summary>
-        /// <returns></returns>
+        /// <returns>True if the certificate pipeline completed without throwing an exception.</returns>
         internal static bool AddPSSigner()
         {
-            string ps1File = Path.Combine(Helper.GetExecutablePath(false), PS_SCAN_FILENAME);
-            string tempPath = Path.GetTempFileName();
-
-            // Create runspace, pipeline and runscript
-            Pipeline pipeline = CreatePipeline();
-
-            pipeline.Commands.AddScript($"$certificate = Get-AuthenticodeSignature -FilePath \"{ps1File}\" | Select-Object -ExpandProperty SignerCertificate");
-            pipeline.Commands.AddScript($"Export-Certificate -Cert $certificate -FilePath \"{tempPath}\"");
-            pipeline.Commands.AddScript($"Import-Certificate -FilePath \"{tempPath}\" -CertStoreLocation Cert:\\CurrentUser\\TrustedPublisher");
-
-            foreach (var cmd in pipeline.Commands)
-            {
-                Logger.Log.AddInfoMsg($"Running PS Cmd: {cmd}");
-            }
-
             try
             {
-                Collection<PSObject> results = pipeline.Invoke();
+                using Runspace runspace = RunspaceFactory.CreateRunspace();
+                runspace.Open();
+                using Pipeline pipeline = runspace.CreatePipeline();
+
+                string ps1File = Path.Combine(Helper.GetExecutablePath(false), PS_SCAN_FILENAME);
+                string tempPath = Path.GetTempFileName();
+                pipeline.Commands.AddScript($"$certificate = Get-AuthenticodeSignature -FilePath \"{ps1File}\" | Select-Object -ExpandProperty SignerCertificate");
+                pipeline.Commands.AddScript($"Export-Certificate -Cert $certificate -FilePath \"{tempPath}\"");
+                pipeline.Commands.AddScript($"Import-Certificate -FilePath \"{tempPath}\" -CertStoreLocation Cert:\\CurrentUser\\TrustedPublisher");
+
+                foreach (var cmd in pipeline.Commands)
+                {
+                    Logger.Log.AddInfoMsg($"Running PS Cmd: {cmd}");
+                }
+
+                pipeline.Invoke();
+                return true;
             }
             catch (Exception e)
             {
-                Logger.Log.AddErrorMsg(String.Format("Exception encountered in MergeCustomRulesPolicy(): {0}", e));
+                Logger.Log.AddErrorMsg($"Exception encountered in {nameof(AddPSSigner)}()", e);
                 return false;
             }
-        
-            _Runspace.Dispose();
-            return true; 
         }
     }
 }
