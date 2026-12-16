@@ -938,7 +938,7 @@ namespace WDAC_Wizard
             if (Properties.Settings.Default.convertPolicyToBinary
                 && !skipPolicyConversion)
             {
-                this.Policy.BinPath = PSCmdlets.CompilePolicyBinary(this.Policy.SchemaPath);
+                this.Policy.BinPath = BinaryPolicyConverter.CompilePolicyBinary(this.Policy.SchemaPath);
             }
 
             worker.ReportProgress(100);
@@ -1231,29 +1231,12 @@ namespace WDAC_Wizard
             if (this.Policy.PolicyWorkflow == WDAC_Policy.Workflow.New)
             {
                 // Set policy info - ID, Name
-                // Serialize the policy back to XML so settings persist after GUID reset
                 siPolicy.Settings = PolicyHelper.SetPolicyInfo(siPolicy.Settings, this.Policy.PolicyName, this.Policy.PolicyID);
-                Helper.SerializePolicytoXML(siPolicy, this.Policy.SchemaPath); 
 
                 if (this.Policy._PolicyType == WDAC_Policy.PolicyType.BasePolicy 
                     && this.Policy._Format == WDAC_Policy.Format.MultiPolicy)
                 {
-                    // Run Set-CIPolicyIdInfo -ResetPolicyID to force the policy into multiple policy format
-                    PSCmdlets.ResetGuidPS(this.Policy.SchemaPath);
-
-                    // Deserialize again since Wizard reset the policy on disk to multi-policy
-                    siPolicy = Helper.DeserializeXMLtoPolicy(this.Policy.SchemaPath);
-
-                    // Reset the GUIDs
-                    siPolicy.BasePolicyID = "{" + Guid.NewGuid().ToString().ToUpper() + "}";
-                    siPolicy.PolicyID = siPolicy.BasePolicyID;
-
-                    // Force SiPolicy PolicyType to BasePolicy
-                    siPolicy.PolicyType = global::PolicyType.BasePolicy; 
-                    siPolicy.PolicyTypeSpecified = true;
-
-                    // Remove PolicyTypeID, if applicable
-                    siPolicy.PolicyTypeID = null;
+                    PolicyHelper.ResetBasePolicyId(siPolicy);
                 }
 
                 // If single policy/legacy policy, ensure the correct IDs are set on the policy
@@ -1785,7 +1768,7 @@ namespace WDAC_Wizard
                 Logger.Log.AddWarningMsg($"Using Wizard defined schema path under temp folder: {this.Policy.SchemaPath}");
             }
 
-            PSCmdlets.MergePolicies(this.Policy.PoliciesToMerge, this.Policy.SchemaPath);
+            PolicyHelper.MergePolicies(this.Policy.PoliciesToMerge, this.Policy.SchemaPath);
             worker.ReportProgress(90);
         }
 
@@ -1812,18 +1795,16 @@ namespace WDAC_Wizard
 
             // Compile supplemental policies as they now have an accurate Base ID and unique Policy ID
             // Convert the policy from XML to Binary file
-            if (Properties.Settings.Default.convertPolicyToBinary)
+            this.Policy.BinPath = Properties.Settings.Default.convertPolicyToBinary
+                ? BinaryPolicyConverter.CompilePolicyBinary(pathToWrite)
+                : string.Empty;
+            this._BuildPage.UpdateProgressBar(100, "Finished completing event log conversion to App Control Policy");
+            if (!string.IsNullOrEmpty(this.Policy.BinPath))
             {
-                this.Policy.BinPath = PSCmdlets.CompilePolicyBinary(pathToWrite);
-
-                // Build Page:
-                this._BuildPage.UpdateProgressBar(100, "Finished completing event log conversion to App Control Policy");
                 this._BuildPage.ShowFinishMsg(pathToWrite, this.Policy.BinPath);
             }
             else
             {
-                // Build Page:
-                this._BuildPage.UpdateProgressBar(100, "Finished completing event log conversion to App Control Policy");
                 this._BuildPage.ShowFinishMsg(pathToWrite);
             }
 

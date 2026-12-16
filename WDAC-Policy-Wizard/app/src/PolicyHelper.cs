@@ -2382,6 +2382,23 @@ namespace WDAC_Wizard
             return ekuCopy;
         }
 
+        // Independent files can reuse IDs. Generated rules in the two-object overload
+        // already have unique IDs and must not replace the destination's metadata.
+        internal static void MergePolicies(IReadOnlyList<string> policyPaths, string outputPath)
+        {
+            Logger.Log.AddInfoMsg($"Merging {policyPaths.Count} policies into {outputPath}");
+            PolicyFileMerger.Merge(policyPaths).Save(outputPath);
+        }
+
+        internal static void ResetBasePolicyId(SiPolicy policy)
+        {
+            policy.PolicyID = Guid.NewGuid().ToString("B").ToUpperInvariant();
+            policy.BasePolicyID = policy.PolicyID;
+            policy.PolicyType = global::PolicyType.BasePolicy;
+            policy.PolicyTypeSpecified = true;
+            policy.PolicyTypeID = null;
+        }
+
         /// <summary>
         /// Resets the Policy ID for base and supplemental policies and BasePolicy ID, for base policies
         /// </summary>
