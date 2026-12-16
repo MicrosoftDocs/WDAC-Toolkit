@@ -1208,7 +1208,8 @@ namespace WDAC_Wizard
 
 
         /// <summary>
-        /// Sets the additonal parameters at the end of a policy: GUIDs, versions, etc
+        /// Applies the workflow's policy identity, settings, version, and HVCI options
+        /// before saving the updated XML.
         /// </summary>
         void SetAdditionalParameters(BackgroundWorker worker)
         {
@@ -1751,16 +1752,12 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Calls the PS Cmd to merge all of the policies
+        /// Merges the selected XML policies in order, falling back to the Wizard's
+        /// temporary folder if the selected output directory is not writable.
         /// </summary>
-        /// <param name="worker"></param>
+        /// <param name="worker">Reports progress after the merged policy is saved.</param>
         public void MergePolicies_MergeControl(BackgroundWorker worker)
         {
-            // Input: Merge all of the policies on disk defined in this.PoliciesToMerge
-            // Output: this.SchemaPath
-
-            // Check if the chosen path is user-writeable
-            // If it is not, default to AppDataLocal\Temp\WDACWizard
             if (!Helper.IsUserWriteable(Path.GetDirectoryName(this.Policy.SchemaPath)))
             {
                 Logger.Log.AddWarningMsg($"User-defined schema path is not user-writeable: {this.Policy.SchemaPath}");
@@ -1773,11 +1770,11 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Workflow to create the event log policy xml and compile to binary
+        /// Saves the event log policy to Documents and shows the binary path only
+        /// when the user requested compilation and it succeeded.
         /// </summary>
         internal void ProcessEventLogPolicy()
         {
-            // Save the path under the Downloads folder 
             string fileName = $"EventLogPolicy_{Helper.GetFormattedDateTime()}.xml";
             string pathToWrite = Path.Combine(Helper.GetDocumentsFolder(), fileName);
 

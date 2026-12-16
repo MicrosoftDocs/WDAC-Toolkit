@@ -12,14 +12,17 @@ namespace WDAC_Wizard.Tests
         private const string Supplemental = "Empty_Supplemental.xml";
         private const string Tagging = "AppIdTagging.xml";
 
+        /// <summary>Isolates each test's Wizard log alongside its temporary policies.</summary>
         public PolicyOperationsTests() => Logger.NewLogger(directory.FullName);
 
+        /// <summary>Releases the log file before deleting the test's policy copies and outputs.</summary>
         public void Dispose()
         {
             Logger.Log.CloseLogger();
             directory.Delete(true);
         }
 
+        /// <summary>Creates a writable copy so a test can modify a policy without changing the shipped template.</summary>
         private string Template(string name)
         {
             string path = Path.Combine(directory.FullName, name);
@@ -27,6 +30,7 @@ namespace WDAC_Wizard.Tests
             return path;
         }
 
+        /// <summary>Reads the merged file back through the Wizard to check the serialized policy, not just the in-memory result.</summary>
         private SiPolicy Merge(params string[] paths)
         {
             string output = Path.Combine(directory.FullName, "merged.xml");
@@ -34,6 +38,7 @@ namespace WDAC_Wizard.Tests
             return Assert.IsType<SiPolicy>(Helper.DeserializeXMLtoPolicy(output));
         }
 
+        /// <summary>Checks deployment filenames and decoded rules because equivalent compilers can emit different bytes.</summary>
         [Theory]
         [InlineData(Legacy)]
         [InlineData(Base)]
@@ -62,6 +67,7 @@ namespace WDAC_Wizard.Tests
             }
         }
 
+        /// <summary>Checks that a fresh base identity survives serialization without changing the template's rules or settings.</summary>
         [Theory]
         [InlineData(Legacy)]
         [InlineData(Base)]
@@ -87,6 +93,7 @@ namespace WDAC_Wizard.Tests
             Assert.Equivalent(original.Settings, result.Settings, strict: true);
         }
 
+        /// <summary>Checks first-input precedence and follows merged references back to their definitions across policy formats.</summary>
         [Theory]
         [InlineData(Legacy, "AllowMicrosoft.xml")]
         [InlineData("AllowMicrosoft.xml", Legacy)]
@@ -122,6 +129,7 @@ namespace WDAC_Wizard.Tests
             Assert.Equal(file.ID, Assert.Single(result.Signers.SelectMany(s => s.FileAttribRef ?? [])).RuleID);
         }
 
+        /// <summary>Distinguishes a reused rule ID from a repeated rule and checks that the first AppID tag value wins.</summary>
         [Fact]
         public void Merge_CollidingRuleIdsAndAppIdKeysKeepDistinctRulesAndFirstTag()
         {
@@ -137,6 +145,7 @@ namespace WDAC_Wizard.Tests
             Assert.Equal(new[] { "*.dll", "*.exe" }, scenario.ProductSigners.FileRulesRef.FileRuleRef.Select(r => rules[r.RuleID]));
         }
 
+        /// <summary>Checks that a shared publisher covers both files without duplicating its CI signer entry.</summary>
         [Fact]
         public void Merge_SamePublisherCombinesFileAttributesAndCiSignerReferences()
         {
@@ -153,6 +162,7 @@ namespace WDAC_Wizard.Tests
             Assert.Single(result.CiSigners, s => s.SignerId == signer.ID);
         }
 
+        /// <summary>Compares the shipped blocklists with ConfigCI's per-scenario counts and checks for duplicate deny hashes.</summary>
         [Fact]
         public void Merge_BlocklistsRetainKernelAndUserDenyRulesWithoutDuplicateHashes()
         {
@@ -175,6 +185,7 @@ namespace WDAC_Wizard.Tests
             }
         }
 
+        /// <summary>Checks that sharing a signer across kernel and user mode preserves each scenario's allow list.</summary>
         [Fact]
         public void Merge_SharedSignersAreMatchedIndependentlyPerScenario()
         {
@@ -188,6 +199,7 @@ namespace WDAC_Wizard.Tests
             Assert.NotNull(Microsoft.Security.CodeIntegrity.Policy.ParseToSiPolicy(File.ReadAllBytes(binary)));
         }
 
+        /// <summary>Checks that a dangling rule reference leaves the destination intact even when it is also an input.</summary>
         [Fact]
         public void Merge_MissingReferenceDoesNotOverwriteOutput()
         {
@@ -199,6 +211,7 @@ namespace WDAC_Wizard.Tests
             Assert.Equal(before, File.ReadAllText(output));
         }
 
+        /// <summary>Uses a base-only option in a supplemental policy to exercise compilation failure with an existing binary.</summary>
         [Fact]
         public void Compile_RejectedPolicyDoesNotReplacePreviousBinaryOrReportSuccess()
         {
@@ -211,6 +224,7 @@ namespace WDAC_Wizard.Tests
             Assert.Equal(before, File.ReadAllBytes(output));
         }
 
+        /// <summary>Follows each denied signer's exception to its original file despite ID collisions between policies.</summary>
         [Fact]
         public void Merge_RemapsDeniedSignerExceptionsAndDeduplicatesDirectRules()
         {
@@ -247,6 +261,7 @@ namespace WDAC_Wizard.Tests
             }
         }
 
+        /// <summary>Distinguishes event log ID renewal from converting a template to a new base policy.</summary>
         [Fact]
         public void ResetPolicyGuid_EventLogResetKeepsSupplementalLinkAndSkipsLegacy()
         {
@@ -262,6 +277,7 @@ namespace WDAC_Wizard.Tests
             Assert.NotNull(legacy.PolicyTypeID);
         }
 
+        /// <summary>Guards the in-memory merge used by generated rules, where the destination owns the options and settings.</summary>
         [Fact]
         public void ObjectMerge_PreservesDestinationMetadataAndAddsGeneratedRules()
         {

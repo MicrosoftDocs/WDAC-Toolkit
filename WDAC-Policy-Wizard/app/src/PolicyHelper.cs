@@ -2026,12 +2026,12 @@ namespace WDAC_Wizard
 
 
         /// <summary>
-        /// Handles the merge operation between two SiPolicy objects. Merges all FileRules, Signers, SigningScenarios and references
+        /// Adds generated rules and signer references to an in-memory policy without
+        /// replacing its identity, rule options, or settings. The input IDs must already be unique.
         /// </summary>
-        /// <param name="tempPolicy"></param>
-        /// <param name="resultantPolicy"></param>
-        /// <param name="ruleType"></param>
-        /// <returns></returns>
+        /// <param name="tempPolicy">Policy containing the generated rules.</param>
+        /// <param name="resultantPolicy">Destination policy to update in place.</param>
+        /// <returns>The updated destination, or the source if there is no destination.</returns>
         public static SiPolicy MergePolicies(SiPolicy tempPolicy, SiPolicy resultantPolicy)
         {
             // Handle nulls
@@ -2382,14 +2382,23 @@ namespace WDAC_Wizard
             return ekuCopy;
         }
 
-        // Independent files can reuse IDs. Generated rules in the two-object overload
-        // already have unique IDs and must not replace the destination's metadata.
+        /// <summary>
+        /// Merges independent policy files, remapping IDs and references before writing
+        /// the result. Unlike the in-memory overload, this accepts overlapping input IDs.
+        /// </summary>
+        /// <param name="policyPaths">Ordered XML paths. The first policy supplies the format, identity, and version.</param>
+        /// <param name="outputPath">Destination for the merged XML policy.</param>
         internal static void MergePolicies(IReadOnlyList<string> policyPaths, string outputPath)
         {
             Logger.Log.AddInfoMsg($"Merging {policyPaths.Count} policies into {outputPath}");
             PolicyFileMerger.Merge(policyPaths).Save(outputPath);
         }
 
+        /// <summary>
+        /// Converts a template to a new multi-policy base by assigning the same fresh GUID
+        /// to PolicyID and BasePolicyID and removing the legacy PolicyTypeID.
+        /// </summary>
+        /// <param name="policy">Policy to update in place. Any previous supplemental link is replaced.</param>
         internal static void ResetBasePolicyId(SiPolicy policy)
         {
             policy.PolicyID = Guid.NewGuid().ToString("B").ToUpperInvariant();
@@ -2400,9 +2409,10 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Resets the Policy ID for base and supplemental policies and BasePolicy ID, for base policies
+        /// Assigns a new policy ID while preserving a supplemental policy's link to its base.
+        /// Base policies receive matching IDs, and legacy policies remain unchanged.
         /// </summary>
-        /// <param name="policy"></param>
+        /// <param name="policy">Policy to update in place without changing its format.</param>
         public static void ResetPolicyGuid(SiPolicy policy)
         {
             // Catch null and Legacy policies

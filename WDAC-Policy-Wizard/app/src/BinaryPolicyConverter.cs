@@ -12,6 +12,12 @@ namespace WDAC_Wizard
     /// </summary>
     internal static class BinaryPolicyConverter
     {
+        /// <summary>
+        /// Compiles an XML policy beside its source as SiPolicy.p7b for legacy policies
+        /// or as a .cip file named after the policy ID for multi-policy deployments.
+        /// </summary>
+        /// <param name="xmlPath">Path to the App Control policy XML file.</param>
+        /// <returns>The binary file path, or an empty string if compilation or writing fails.</returns>
         internal static string CompilePolicyBinary(string xmlPath)
         {
             try

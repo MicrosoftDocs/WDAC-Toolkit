@@ -8,6 +8,7 @@ namespace WDAC_Wizard.Tests
     [Collection("BinaryPolicyConverter")]
     public class PSCmdletsTests
     {
+        /// <summary>Verifies that only modules with a private CodeIntegrity assembly need a separate process.</summary>
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -38,6 +39,7 @@ namespace WDAC_Wizard.Tests
             }
         }
 
+        /// <summary>Reproduces the assembly load order that previously prevented ConfigCI from running in the Wizard.</summary>
         [Fact]
         public void ConfigCI_CompilesPolicyWithWizardAssemblyLoaded()
         {

@@ -20,6 +20,12 @@ namespace WDAC_Wizard
         // Name of PS Script to generate signer policy (workaround for New-CIPolicy -ScanPath bug)
         const string PS_SCAN_FILENAME = "CreateScannedPolicy.ps1";
 
+        /// <summary>
+        /// Runs a ConfigCI command in a fresh runspace. Modules that ship their own
+        /// CodeIntegrity assembly run in a separate Windows PowerShell 5.1 process.
+        /// </summary>
+        /// <param name="command">PowerShell script to run after importing ConfigCI.</param>
+        /// <param name="moduleDirectory">Directory containing ConfigCI.psd1, or null to use the inbox module.</param>
         internal static void InvokeConfigCI(string command, string moduleDirectory = null)
         {
             // Newer inbox modules load a .NET Framework build of the Wizard's .NET 8
@@ -243,12 +249,12 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Runs the Add-SignerRule to generate Publisher rules from certificate files and 
-        /// serializes the policy file into an SiPolicy object
+        /// Runs Add-SignerRule against a temporary policy and remaps the generated IDs
+        /// so the signer can be merged into the destination policy.
         /// </summary>
-        /// <param name="customRule"></param>
-        /// <param name="policyPath"></param>
-        /// <returns></returns>
+        /// <param name="customRule">Certificate, signing scenarios, and allow or deny action.</param>
+        /// <param name="policyPath">Path to the temporary XML policy that ConfigCI modifies.</param>
+        /// <returns>The policy containing the remapped signer rules.</returns>
         internal static SiPolicy AddSignerRuleFromPS(PolicyCustomRules customRule, string policyPath)
         {
             string addSignerCmd = $"Add-SignerRule -CertificatePath \"{customRule.ReferenceFile}\" -FilePath \"{policyPath}\"";
@@ -296,10 +302,10 @@ namespace WDAC_Wizard
         }
 
         /// <summary>
-        /// Tries to add the ps1 script signer to the Trusted Publisher store
-        /// so folder scanning and signer rule creation via the script will not hang
+        /// Imports the scan script's signing certificate into the current user's
+        /// Trusted Publishers store to avoid publisher prompts during scripted operations.
         /// </summary>
-        /// <returns></returns>
+        /// <returns>True if the certificate pipeline completed without throwing an exception.</returns>
         internal static bool AddPSSigner()
         {
             try

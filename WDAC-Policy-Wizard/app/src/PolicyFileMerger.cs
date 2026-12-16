@@ -10,12 +10,22 @@ using System.Xml.Linq;
 
 namespace WDAC_Wizard
 {
+    /// <summary>
+    /// Merges independent App Control policies as XML to preserve rule attributes
+    /// and EKU value spelling that the Wizard's generated types may not retain.
+    /// </summary>
     internal static class PolicyFileMerger
     {
         private static readonly XNamespace NS = "urn:schemas-microsoft-com:sipolicy";
 
-        // Work on XML so newer rule attributes and the original spelling of EKU values
-        // survive the merge, even when the Wizard's generated schema predates them.
+        /// <summary>
+        /// Keeps the first policy's identity and version, combines rule options, and
+        /// resolves each file's references before merging signing scenarios.
+        /// </summary>
+        /// <param name="paths">XML files in precedence order. The first value wins for duplicate settings.</param>
+        /// <returns>The merged SiPolicy element, ready to save.</returns>
+        /// <exception cref="ArgumentException">No input paths were supplied.</exception>
+        /// <exception cref="InvalidDataException">A required policy element or referenced definition is missing, or scenario IDs conflict.</exception>
         internal static XElement Merge(IReadOnlyList<string> paths)
         {
             if (paths.Count == 0)
@@ -28,6 +38,7 @@ namespace WDAC_Wizard
             var result = new XElement(first.Name, first.Attributes(),
                 first.Elements().Where(e => e.Name.LocalName is "VersionEx" or "PlatformID" or
                     "PolicyID" or "BasePolicyID" or "PolicyTypeID"));
+            // Preserve input order so the first matching entry wins when removing duplicates.
             IEnumerable<XElement> Entries(string section) => policies.Elements(NS + section).Elements();
 
             var ekus = new Definitions("EKUs");
@@ -72,8 +83,10 @@ namespace WDAC_Wizard
             AddSection("AppSettings", Entries("AppSettings").DistinctBy(e => e.ToString()));
             return result;
 
+            // Update and supplemental signer lists use the remapped signer ID as their key.
             static string SignerId(XElement reference) => reference.Attribute("SignerId").Value;
 
+            // Omit optional sections when no input contributed entries.
             void AddSection(string name, IEnumerable<XElement> items)
             {
                 var section = new XElement(NS + name, items);
@@ -84,6 +97,12 @@ namespace WDAC_Wizard
             }
         }
 
+        /// <summary>
+        /// Reads one XML file and checks the policy root and required top-level elements.
+        /// This is a structural check, not full schema validation.
+        /// </summary>
+        /// <param name="path">Path to the source XML policy.</param>
+        /// <returns>The policy root whose references will be updated in memory.</returns>
         private static XElement Load(string path)
         {
             using var stream = File.OpenRead(path);
@@ -97,11 +116,24 @@ namespace WDAC_Wizard
             return root;
         }
 
+        /// <summary>
+        /// Tracks the merged definitions for one section across all input policies.
+        /// Equivalent definitions can share an output ID only in compatible scopes.
+        /// </summary>
+        /// <param name="section">The EKUs, FileRules, or Signers section.</param>
         private sealed class Definitions(string section)
         {
             private readonly Dictionary<(string Definition, string Scope), XElement> byScope = new();
             public List<XElement> Values { get; } = new();
 
+            /// <summary>
+            /// Resolves input IDs against their source policy, adds or reuses definitions,
+            /// and rewrites the supplied references in place to point to the merged IDs.
+            /// </summary>
+            /// <param name="policy">Source policy containing the referenced definitions.</param>
+            /// <param name="index">Zero-based input position used to distinguish IDs from different files.</param>
+            /// <param name="references">Attributes that refer to definitions in this section.</param>
+            /// <exception cref="InvalidDataException">A reference has no definition in its source policy.</exception>
             public void Remap(XElement policy, int index, IEnumerable<XAttribute> references)
             {
                 var definitions = policy.Elements(NS + section).Elements().ToDictionary(e => e.Attribute("ID").Value);
@@ -153,6 +185,12 @@ namespace WDAC_Wizard
                 }
             }
 
+            /// <summary>
+            /// Builds a comparison key from the reference's role, signer group, scenario,
+            /// and exceptions so merging cannot transfer permissions between uses.
+            /// </summary>
+            /// <param name="reference">The ID attribute at the point of use.</param>
+            /// <returns>A scope key independent of the source ID.</returns>
             private static string Scope(XAttribute reference)
             {
                 var use = reference.Parent;
@@ -162,6 +200,12 @@ namespace WDAC_Wizard
             }
         }
 
+        /// <summary>
+        /// Groups scenarios by numeric value, translates inherited IDs to the selected
+        /// output IDs, and combines references separately for each signer group and role.
+        /// </summary>
+        /// <param name="inputs">Scenarios in policy order with rule and signer IDs already remapped.</param>
+        /// <returns>The SigningScenarios section, including the kernel and user scenarios.</returns>
         private static XElement MergeScenarios(XElement[] inputs)
         {
             var output = new XElement(NS + "SigningScenarios");
@@ -215,6 +259,7 @@ namespace WDAC_Wizard
             }
             return output;
 
+            // Match ConfigCI's default scenario structure when an input omits kernel or user mode.
             static XElement EmptyScenario(int value, string id) => new XElement(NS + "SigningScenario",
                 new XAttribute("Value", value), new XAttribute("ID", $"ID_SIGNINGSCENARIO_{id}"),
                 new XElement(NS + "ProductSigners"));
